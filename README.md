@@ -4,7 +4,7 @@
 
 # banana-roll
 
-*β-strand and arc-based normal-plane analysis of near-planar angles in repeating optimised local LRR geometry.*
+*β-strand and arc-based normal-plane analysis of near-planar angles in repeating local LRR geometry.*
 
 Python package for **LRR / solenoid geometry**: circle and superhelix fits to repeat anchors, per-repeat **chord**, **axial rise**, **curvature**, and **β-sheet tilt** (Enkhbayar *et al.*, 2003). Optional β-sheet twist (τ) is available but off by default for publication-style runs (`--no-twist`).
 
@@ -208,24 +208,9 @@ banana-roll/
 
 ## Notes
 
-- **Windows:** set `PYTHONIOENCODING=utf-8` if “Cα” does not print correctly.
+- **Windows:** set `PYTHONIOENCODING=utf-8` if “Cα” does not print correctly in logs.
 
 ---
-
-## Publish to GitHub
-
-From this directory (after replacing `your-org` in `pyproject.toml` and the clone URL below):
-
-```bash
-git init
-git add .
-git commit -m "Initial release: banana-roll v0.1.0"
-git branch -M main
-git remote add origin https://github.com/your-org/banana-roll.git
-git push -u origin main
-```
-
-Create the empty repository on GitHub first (no README licence — this repo already includes them).
 
 ---
 
