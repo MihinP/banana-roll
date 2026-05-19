@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "banana-roll"
+version = "0.1.0"
+description = "LRR solenoid geometry: circle/superhelix fits, chord, axial rise, curvature, and beta-sheet tilt (Enkhbayar 2003 + extensions)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "banana-roll contributors" }]
+keywords = ["LRR", "solenoid", "banana-roll", "structural biology", "gemmi"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+  "gemmi>=0.6.0",
+  "numpy>=1.22",
+  "scipy>=1.8",
+  "matplotlib>=3.5",
+]
+
+[project.scripts]
+banana-roll = "banana_roll.analysis:main"
+banana-roll-inspect = "banana_roll.inspect:main"
+banana-roll-bild = "banana_roll.bild:main"
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/your-org/banana-roll"
+Repository = "https://github.com/your-org/banana-roll"
+Issues = "https://github.com/your-org/banana-roll/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.env
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local / CI test outputs
+_cli_test_out/
+solenoid_*.png
+solenoid_*.pdf
+*_plot_data.csv
+lrrc15*
+*.bild
+
+# R
+.Rhistory
+.RData
+.Rproj.user
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
