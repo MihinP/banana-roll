@@ -27,19 +27,4 @@ dependencies = [
 
 [project.scripts]
 banana-roll = "banana_roll.analysis:main"
-banana-roll-inspect = "banana_roll.inspect:main"
 banana-roll-bild = "banana_roll.bild:main"
-
-[project.optional-dependencies]
-test = ["pytest>=7.0"]
-
-[project.urls]
-Homepage = "https://github.com/your-org/banana-roll"
-Repository = "https://github.com/your-org/banana-roll"
-Issues = "https://github.com/your-org/banana-roll/issues"
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]

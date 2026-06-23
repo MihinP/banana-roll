@@ -37,13 +37,12 @@ LOCAL GEOMETRY  (per-repeat, from anchor positions)
     chord distance, axial rise (projected onto superhelix axis),
     curvature (turning angle between successive steps).
 
-ANCHOR SELECTION  (three modes, auto-fallback)
+ANCHOR SELECTION  (two modes)
     1. --sheets S4 S5    : extract from CIF beta-strand records (recommended).
     2. --anchors 38 62 … : explicit pos-4 residue numbers; use --pos3/--pos5
                            to additionally supply strand endpoints for
                            twist/tilt analysis.
-    3. (no flag)         : auto-detect repeat length from Cα distance matrix
-                           autocorrelation, then tile the chain.
+       --anchor-file     : three-line file (pos4, pos3, pos5 lists).
 
 USAGE
 -----
@@ -51,24 +50,17 @@ USAGE
     banana-roll model.cif --chain A --inspect
 
     # Step 2a — recommended: extract anchors from beta-sheet records:
-    banana-roll model.cif --chain A --sheets S4 S5
+    banana-roll model.cif --chain A --sheets S4 S5 --no-twist
 
     # Step 2b — explicit residue numbers (full twist/tilt needs pos3 + pos5):
     banana-roll model.cif --chain A \\
         --anchors 38 62 85 109 133 157 \\
         --pos3    37 61 84 108 132 156 \\
-        --pos5    39 63 86 110 134 158
+        --pos5    39 63 86 110 134 158 --no-twist
 
-    # Step 2c — auto-detect everything from the chain alone:
-    banana-roll model.cif --chain A
-
-    # Curated anchors from a three-line file (pos4, pos3, pos5):
+    # Curated anchors from a three-line file:
     banana-roll model.cif --chain A --anchor-file my_anchors.txt \\
         --no-twist --export-csv plot_data.csv --out-prefix my_lrr
-
-    # Additional options:
-    banana-roll model.cif --chain A --sheets S8 S9 \\
-        --repeat-length 23 --n-starts 20 --dump --no-twist --out-prefix my_lrr
 
 REQUIREMENTS
 ------------
@@ -84,7 +76,6 @@ import sys
 import numpy as np
 import gemmi
 from scipy.optimize import minimize
-from scipy.signal import find_peaks
 import matplotlib
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
@@ -124,18 +115,6 @@ def _build_ca_map(structure: gemmi.Structure, chain_id: str) -> dict:
     if not ca_map:
         sys.exit(f"ERROR: No Cα atoms found in chain '{chain_id}'.")
     return ca_map
-
-
-def _get_all_ca(structure: gemmi.Structure, chain_id: str):
-    """Return (positions array, resnum list) for all Cα — used by auto-detect."""
-    positions, resnums = [], []
-    for res in structure[0][chain_id]:
-        for atom in res:
-            if atom.name == "CA":
-                positions.append([atom.pos.x, atom.pos.y, atom.pos.z])
-                resnums.append(res.seqid.num)
-                break
-    return np.array(positions), resnums
 
 
 def _nearest_ca(ca_map: dict, resnum: int, radius: int = 3):
@@ -315,143 +294,7 @@ def anchors_from_resnums(
 
 
 # ===========================================================================
-# SECTION 4 — Auto-detection of repeat length and boundaries
-# ===========================================================================
-
-def detect_repeat_length(ca_pos: np.ndarray,
-                         min_repeat: int = 5, max_repeat: int = 50,
-                         plot_prefix: str = None) -> int:
-    """
-    Detect the dominant repeat length from the Cα inter-residue distance matrix.
-
-    Builds the off-diagonal distance profile d(k) = mean Cα-Cα distance for
-    residues k apart, then identifies its dominant period via power spectrum
-    and refines with autocorrelation peak-picking.
-    (Practical extension — not in Enkhbayar 2003.)
-    """
-    N     = len(ca_pos)
-    max_k = min(max_repeat * 3, N - 1)
-    diff  = ca_pos[:, None, :] - ca_pos[None, :, :]
-    D_mat = np.sqrt((diff**2).sum(-1))
-    diag  = np.array([D_mat[np.arange(N-k), np.arange(k, N)].mean()
-                      for k in range(1, max_k + 1)])
-
-    ps    = np.abs(np.fft.rfft(diag - diag.mean()))**2
-    freqs = np.fft.rfftfreq(len(diag))
-    with np.errstate(divide="ignore", invalid="ignore"):
-        period = np.where(freqs > 0, 1.0 / freqs, 0.0)
-    valid = (period >= min_repeat) & (period <= max_repeat)
-
-    if not valid.any():
-        print("  WARNING: No clear repeat period found. Defaulting to 24.")
-        return 24
-
-    ps_v       = ps.copy(); ps_v[~valid] = 0
-    rep_est    = int(round(1.0 / freqs[np.argmax(ps_v)]))
-
-    dm    = diag - diag.mean()
-    acorr = np.correlate(dm, dm, mode="full")[len(dm)-1:]
-    acorr /= acorr[0]
-    peaks, props = find_peaks(acorr[1:], height=0.05)
-    peaks += 1
-    if len(peaks):
-        window = (peaks >= rep_est * 0.7) & (peaks <= rep_est * 1.3)
-        if window.any():
-            rep_est = int(peaks[window][
-                np.argmax(props["peak_heights"][window])])
-
-    if plot_prefix:
-        fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-        im = axes[0].imshow(D_mat, cmap="viridis", aspect="auto")
-        axes[0].set_title("Cα distance matrix")
-        axes[0].set_xlabel("Residue index"); axes[0].set_ylabel("Residue index")
-        plt.colorbar(im, ax=axes[0], label="Distance (A)")
-        axes[1].plot(range(1, max_k+1), diag, color="steelblue")
-        axes[1].axvline(rep_est, color="tomato", linestyle="--",
-                        label=f"Detected = {rep_est} residues")
-        for m in range(2, max_k // rep_est + 1):
-            axes[1].axvline(m * rep_est, color="tomato", linestyle=":", alpha=0.5)
-        axes[1].set_xlabel("Sequence separation (residues)")
-        axes[1].set_ylabel("Mean Cα-Cα distance (A)")
-        axes[1].set_title("Off-diagonal distance profile")
-        axes[1].legend(fontsize=9)
-        axes[2].plot(range(len(acorr)), acorr, color="seagreen")
-        axes[2].axvline(rep_est, color="tomato", linestyle="--")
-        axes[2].set_xlim(0, max_k)
-        axes[2].set_xlabel("Lag (residues)")
-        axes[2].set_ylabel("Autocorrelation")
-        axes[2].set_title(f"Autocorrelation (repeat = {rep_est})")
-        plt.tight_layout()
-        fname = f"{plot_prefix}_repeat_detection.png"
-        plt.savefig(fname, dpi=150); plt.close()
-        print(f"  Saved: {fname}")
-
-    return rep_est
-
-
-def detect_repeat_boundaries(ca_pos: np.ndarray, resnums: list,
-                              repeat_length: int) -> tuple:
-    """Find the best phase offset for repeat tiling (minimises mean Cα-Cα
-    distance between residues exactly repeat_length apart)."""
-    N = len(ca_pos)
-    best_start, best_score = 0, np.inf
-    for phase in range(repeat_length):
-        idxs = list(range(phase, N - repeat_length, repeat_length))
-        if len(idxs) < 2:
-            continue
-        dists = np.linalg.norm(
-            ca_pos[idxs] - ca_pos[[i + repeat_length for i in idxs]], axis=1)
-        score = dists.mean()
-        if score < best_score:
-            best_score, best_start = score, phase
-    n_repeats = (N - best_start) // repeat_length
-    return best_start, best_start + n_repeats * repeat_length - 1
-
-
-def extract_repeat_centroids(ca_pos: np.ndarray, resnums: list,
-                              start_idx: int, repeat_length: int) -> tuple:
-    """Return centroid of each repeat window and the central residue number."""
-    N = len(ca_pos)
-    centroids, anchor_resnums = [], []
-    idx = start_idx
-    while idx + repeat_length <= N:
-        centroids.append(ca_pos[idx: idx + repeat_length].mean(axis=0))
-        anchor_resnums.append(resnums[idx + repeat_length // 2])
-        idx += repeat_length
-    return np.array(centroids), anchor_resnums
-
-
-def autodetect_anchors(structure: gemmi.Structure, chain_id: str,
-                       repeat_length: int = None,
-                       min_repeat: int = 5, max_repeat: int = 50,
-                       plot_prefix: str = None) -> tuple:
-    """
-    Full auto-detection pipeline: detect repeat length, find best phase,
-    extract per-repeat centroids as pos4 proxies.
-    Returns (pos4_pts, None, None, anchor_resnums, repeat_length).
-    pos3/pos5 are unavailable without strand annotation.
-    """
-    ca_pos, resnums = _get_all_ca(structure, chain_id)
-    print(f"  {len(ca_pos)} Cα atoms (residues {resnums[0]}-{resnums[-1]})")
-
-    if repeat_length is None:
-        print("  Auto-detecting repeat length from Cα distance matrix...")
-        repeat_length = detect_repeat_length(
-            ca_pos, min_repeat, max_repeat, plot_prefix)
-        print(f"  Detected repeat length: {repeat_length} residues")
-    else:
-        print(f"  Using supplied repeat length: {repeat_length} residues")
-
-    start_idx, end_idx = detect_repeat_boundaries(ca_pos, resnums, repeat_length)
-    print(f"  Repeat region: residues {resnums[start_idx]}-{resnums[end_idx]}")
-    pos4_pts, anchor_resnums = extract_repeat_centroids(
-        ca_pos, resnums, start_idx, repeat_length)
-    print(f"  Extracted {len(pos4_pts)} repeat centroids")
-    return pos4_pts, None, None, anchor_resnums, repeat_length
-
-
-# ===========================================================================
-# SECTION 5 — MODEL A: 3D Circle Fit  (Enkhbayar 2003, exact)
+# SECTION 4 — MODEL A: 3D Circle Fit  (Enkhbayar 2003, exact)
 # ===========================================================================
 
 def _least_squares_plane_normal(pts: np.ndarray) -> np.ndarray:
@@ -563,7 +406,7 @@ def fit_circle_3d(pts: np.ndarray) -> dict:
 
 
 # ===========================================================================
-# SECTION 6 — MODEL B: Superhelix Fit  (multi-start L-BFGS-B)
+# SECTION 5 — MODEL B: Superhelix Fit  (multi-start L-BFGS-B)
 # ===========================================================================
 
 def _helix_point(t, c, u, e, R, pitch):
@@ -668,7 +511,7 @@ def fit_superhelix(pts: np.ndarray, n_starts: int = 12,
 
 
 # ===========================================================================
-# SECTION 7 — Local geometry
+# SECTION 6 — Local geometry
 # ===========================================================================
 
 def local_geometry(pts: np.ndarray, axis: np.ndarray) -> dict:
@@ -698,7 +541,7 @@ def local_geometry(pts: np.ndarray, axis: np.ndarray) -> dict:
 
 
 # ===========================================================================
-# SECTION 8 — Beta-sheet direction vector analysis  (Enkhbayar 2003 Method 2)
+# SECTION 7 — Beta-sheet direction vector analysis  (Enkhbayar 2003 Method 2)
 # ===========================================================================
 
 def compute_bsheet_vectors(pos3_pts: np.ndarray,
@@ -870,7 +713,7 @@ def compute_tilt(pos4_pts: np.ndarray,
 
 
 # ===========================================================================
-# SECTION 9 — Reporting
+# SECTION 8 — Reporting
 # ===========================================================================
 
 def print_report(circle: dict, superhelix: dict, local: dict,
@@ -938,7 +781,7 @@ def print_report(circle: dict, superhelix: dict, local: dict,
 
 
 # ===========================================================================
-# SECTION 10 — Plots
+# SECTION 9 — Plots
 # ===========================================================================
 
 def plot_all(pos4_pts: np.ndarray, circle: dict, superhelix: dict,
@@ -1141,48 +984,6 @@ def plot_all(pos4_pts: np.ndarray, circle: dict, superhelix: dict,
         plt.savefig(fname, dpi=150); plt.close(); print(f"  Saved: {fname}")
 
 
-# ===========================================================================
-# SECTION 11 — TSV dump
-# ===========================================================================
-
-def dump_tsv(circle: dict, local: dict, twist_simple: dict,
-             twist_ptrans: dict, tilt: dict, N: int) -> None:
-    ang_uw  = circle["angles_rad"]
-    per_rep = list(np.degrees(np.diff(ang_uw)))   # length N-1
-
-    cols = ["repeat", "phi_step_deg", "chord_A", "axial_rise_A"]
-    if len(local["curvature_deg"]) == N - 1:
-        cols.append("curvature_deg")
-    if twist_simple is not None:
-        cols += ["twist_tau_simple_deg", "twist_tau_ptrans_deg"]
-    if tilt is not None:
-        cols.append("tilt_theta_deg")
-
-    print("\n--- PER-REPEAT VALUES (TSV) ---")
-    print("\t".join(cols))
-
-    def fmt(v):
-        return f"{v:.3f}" if v is not None else ""
-
-    for i in range(N):
-        row = [str(i+1),
-               fmt(per_rep[i]) if i < len(per_rep) else "",
-               fmt(local["chord_A"][i]) if i < len(local["chord_A"]) else "",
-               fmt(local["axial_rise_A"][i]) if i < len(local["axial_rise_A"]) else ""]
-        if "curvature_deg" in cols:
-            row.append(fmt(local["curvature_deg"][i])
-                       if i < len(local["curvature_deg"]) else "")
-        if twist_simple is not None:
-            row.append(fmt(twist_simple["twist_deg"][i])
-                       if i < len(twist_simple["twist_deg"]) else "")
-            row.append(fmt(twist_ptrans["twist_deg"][i])
-                       if i < len(twist_ptrans["twist_deg"]) else "")
-        if tilt is not None:
-            row.append(fmt(tilt["tilt_deg"][i]))
-        print("\t".join(row))
-    print("--- END TSV ---\n")
-
-
 def curvature_at_anchors(local: dict, N: int) -> np.ndarray:
     """Per-anchor curvature (N values), padded from step-wise values."""
     curv = np.asarray(local["curvature_deg"], dtype=float)
@@ -1228,7 +1029,7 @@ def export_plot_csv(
         tilt: dict = None,
         twist_simple: dict = None,
 ) -> None:
-    """Write per-repeat CSV for R/plot_geometry.R.
+    """Write per-repeat CSV for downstream plotting.
 
     Column notes:
       chord_A, axial_rise_A — step i -> i+1 (N-1 values; last anchor blank).
@@ -1272,7 +1073,7 @@ def export_plot_csv(
 
 
 # ===========================================================================
-# SECTION 12 — CLI
+# SECTION 10 — CLI
 # ===========================================================================
 
 def parse_args():
@@ -1288,57 +1089,36 @@ def parse_args():
     p.add_argument("--inspect", action="store_true",
                    help="Print secondary structure records and exit")
 
-    src = p.add_argument_group(
-        "Anchor source (choose one; default: auto-detect)")
+    src = p.add_argument_group("Anchor source (choose one)")
     src.add_argument(
         "--sheets", nargs="+", default=None,
         help="CIF sheet IDs containing the canonical parallel beta-strands, "
              "e.g. S4 S5.  Extracts pos3/pos4/pos5 automatically.")
     src.add_argument(
         "--anchor-file", metavar="PATH", default=None,
-        help="Mode B: file with three lines (anchors, pos3, pos5 residue lists).")
+        help="Three-line file with pos4, pos3, pos5 residue lists.")
     src.add_argument(
         "--anchors", nargs="+", type=int, default=None,
-        help="Explicit Cα residue numbers at position 4 (one per repeat). "
-             "Combine with --pos3/--pos5 for tilt (and twist unless --no-twist).")
+        help="Cα residue numbers at position 4 (one per repeat). "
+             "Combine with --pos3/--pos5 for tilt/twist.")
     src.add_argument(
         "--pos3", nargs="+", type=int, default=None,
-        help="Residue numbers of Cα at position 3 (strand start). "
-             "Used with --anchors.")
+        help="Residue numbers of Cα at position 3 (strand start).")
     src.add_argument(
         "--pos5", nargs="+", type=int, default=None,
-        help="Residue numbers of Cα at position 5 (strand end). "
-             "Used with --anchors.")
-    src.add_argument(
-        "--repeat-length", type=int, default=None,
-        help="Override auto-detected repeat length (residues).")
+        help="Residue numbers of Cα at position 5 (strand end).")
 
-    fit = p.add_argument_group("Fitting options")
-    fit.add_argument(
-        "--n-starts", type=int, default=12,
-        help="Optimiser random starts for superhelix fit (default: 12).")
-    fit.add_argument(
-        "--min-repeat", type=int, default=5,
-        help="Min repeat length for auto-detection (default: 5).")
-    fit.add_argument(
-        "--max-repeat", type=int, default=50,
-        help="Max repeat length for auto-detection (default: 50).")
-
-    strand = p.add_argument_group("Strand vectors")
-    strand.add_argument(
+    p.add_argument(
         "--no-twist", action="store_true",
-        help="Skip beta-sheet twist (tau); compute tilt only (recommended for "
-             "publication LRR analysis).")
+        help="Skip beta-sheet twist (tau); report tilt only.")
 
     out = p.add_argument_group("Output")
     out.add_argument("--out-prefix", default="solenoid",
                      help="Output file prefix (default: solenoid)")
     out.add_argument("--no-plot", action="store_true",
                      help="Skip all plot generation")
-    out.add_argument("--dump", action="store_true",
-                     help="Print per-repeat TSV table to stdout")
     out.add_argument("--export-csv", metavar="PATH", default=None,
-                     help="Write per-repeat CSV for R/plot_geometry.R")
+                     help="Write per-repeat CSV for downstream plotting")
     return p.parse_args()
 
 
@@ -1358,7 +1138,7 @@ def main():
     pos3_pts = pos5_pts = None
     strand_info = None
     anchor_resnums = []
-    repeat_length = args.repeat_length or 0
+    repeat_length = 0
     anchor_info   = ""
 
     if args.anchor_file is not None:
@@ -1375,34 +1155,24 @@ def main():
         pos4_pts, pos3_pts, pos5_pts, strand_info = \
             extract_anchors_from_sheets(args.cif, args.chain, args.sheets)
         anchor_resnums = [si[4] for si in strand_info]
-        repeat_length = repeat_length or int(round(
-            np.mean(np.diff(anchor_resnums))))
+        repeat_length = int(round(np.mean(np.diff(anchor_resnums))))
         anchor_info = (f"{strand_info[0][4]} - {strand_info[-1][4]}"
                        f"  (sheets {args.sheets})")
         print(f"  {len(pos4_pts)} repeats, mean inter-anchor spacing "
               f"{repeat_length} residues")
 
     elif args.anchors is not None:
-        resnum_map = {r: i for i, r in enumerate(sorted(ca_map))}
         print(f"  Using {len(args.anchors)} manually supplied pos-4 anchors")
         pos4_pts, pos3_pts, pos5_pts = anchors_from_resnums(
             ca_map, args.anchors, args.pos3, args.pos5)
         anchor_resnums = list(args.anchors)
-        repeat_length = repeat_length or int(round(
-            np.mean(np.diff(anchor_resnums))))
+        repeat_length = int(round(np.mean(np.diff(anchor_resnums))))
         anchor_info = f"{anchor_resnums[0]} - {anchor_resnums[-1]}"
         if not (args.pos3 and args.pos5):
             print("  NOTE: --pos3/--pos5 not given; tilt/twist will be skipped.")
 
     else:
-        print("  No anchor source given — auto-detecting repeats...")
-        pos4_pts, pos3_pts, pos5_pts, anchor_resnums, repeat_length = \
-            autodetect_anchors(
-                st, args.chain,
-                repeat_length=args.repeat_length,
-                min_repeat=args.min_repeat, max_repeat=args.max_repeat,
-                plot_prefix=(None if args.no_plot else args.out_prefix))
-        anchor_info = "(auto-detected centroids)"
+        sys.exit("ERROR: supply --sheets, --anchor-file, or --anchors.")
 
     N = len(pos4_pts)
     if N < 4:
@@ -1417,8 +1187,8 @@ def main():
           f"D={circle['D_A']:.3f} A  RMSD={circle['fit_rmsd_A']:.3f} A")
 
     # ---- Model B: superhelix fit ----
-    print(f"Fitting superhelix ({args.n_starts} starts)...")
-    superhelix = fit_superhelix(pos4_pts, n_starts=args.n_starts)
+    print("Fitting superhelix...")
+    superhelix = fit_superhelix(pos4_pts)
     print(f"  R={superhelix['radius_A']:.2f} A  "
           f"pitch={superhelix['pitch_A_per_rad']:.2f} A/rad  "
           f"rise/repeat={superhelix['rise_per_repeat_A']:.2f} A  "
@@ -1453,10 +1223,6 @@ def main():
     # ---- Report ----
     print_report(circle, superhelix, local, twist_simple, twist_ptrans,
                  tilt, N, repeat_length, anchor_info)
-
-    # ---- TSV dump ----
-    if args.dump:
-        dump_tsv(circle, local, twist_simple, twist_ptrans, tilt, N)
 
     if args.export_csv:
         export_plot_csv(

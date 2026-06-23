@@ -4,60 +4,58 @@
 
 # banana-roll
 
-*β-strand and arc-based normal-plane analysis of near-planar angles in repeating local LRR geometry.*
-
-Python package for **LRR / solenoid geometry**: circle and superhelix fits to repeat anchors, per-repeat **chord**, **axial rise**, **curvature**, and **β-sheet tilt** (Enkhbayar *et al.*, 2003). Optional β-sheet twist (τ) is available but off by default for publication-style runs (`--no-twist`).
-
----
-
-## Features
-
-| Output | Description |
-|--------|-------------|
-| **Circle fit** | Arc radius *R*, total arc φ, in-plane spacing *D* = 2*R* sin(φ̄/2) |
-| **Superhelix fit** | Radius, pitch, axial rise/repeat, superhelix axis |
-| **Per-repeat** | Chord distance, axial rise, curvature, **β-sheet tilt (θ)** |
-| **Optional** | β-sheet twist (τ) unless `--no-twist`; ChimeraX BILD vectors |
-| **Plots** | Matplotlib diagnostics; R figures via `--export-csv` |
+Python package for quantifying the geometry of LRR and solenoid repeat proteins. It fits a 3D circle and superhelix to the repeat anchor positions, and computes per-repeat chord distance, axial rise, curvature, and β-sheet tilt (θ) following Enkhbayar *et al.* (2003).
 
 ---
 
 ## Installation
 
-**Requirements:** Python ≥ 3.9
+Requires Python ≥ 3.9.
 
 ```bash
 git clone https://github.com/your-org/banana-roll.git
 cd banana-roll
-python -m venv .venv
 
 # Windows
+python -m venv .venv
 .venv\Scripts\activate
 
 # macOS / Linux
+python -m venv .venv
 source .venv/bin/activate
 
 pip install -e .
 ```
 
-**Optional (R figures):** `ggplot2`, `dplyr`, `readr`  
-**Optional (tests):** `pip install -e ".[test]"` then `python -m pytest tests/`
-
 ---
 
-## Choosing how to define repeats
+## Quick start
 
-| Mode | Command | Best for |
-|------|---------|----------|
-| **A. CIF sheets** | `--sheets S4 S5` | Annotated β-strands in mmCIF (run `--inspect` first) |
-| **B. Manual / file** | `--anchors` + `--pos3` + `--pos5`, or `--anchor-file` | Curated repeat sets when caps or extra strands must be excluded |
-| **C. Auto-detect** | *(no anchor flag)* | Quick arc/chord preview without strand endpoints |
+### Step 1 — Inspect the structure
 
-**Important:** `--sheets` includes **every** strand listed in those sheet records. Use mode B when you need a hand-curated repeat count.
+Sheet IDs differ between structures. Run this first to see which sheet IDs correspond to the canonical LRR β-strands:
 
-### Anchor file format (`--anchor-file`)
+```bash
+banana-roll model.cif --chain A --inspect
+```
 
-Three lines of residue numbers (comments with `#` allowed):
+Look for the two sheets with the most strands — those are your inner β-sheet repeats. Note the sheet IDs (e.g. `S4 S5`).
+
+### Step 2 — Run the analysis
+
+**From CIF sheet records (recommended):**
+
+```bash
+banana-roll model.cif --chain A --sheets S4 S5 --no-twist --out-prefix myprotein
+```
+
+**From a curated anchor file:**
+
+```bash
+banana-roll model.cif --chain A --anchor-file my_anchors.txt --no-twist --out-prefix myprotein
+```
+
+Anchor file format — three lines of residue numbers (comments with `#` allowed):
 
 ```
 59 83 106 130
@@ -65,51 +63,9 @@ Three lines of residue numbers (comments with `#` allowed):
 61 85 107 131
 ```
 
-Line 1 = pos4 (strand midpoint Cα), line 2 = pos3, line 3 = pos5 (same length each).
+Line 1 = pos4 (strand midpoint Cα), line 2 = pos3, line 3 = pos5.
 
-### What each mode computes
-
-| Quantity | A `--sheets` | B anchors / file | C auto-detect |
-|----------|:------------:|:----------------:|:-------------:|
-| Circle + superhelix | yes | yes | yes |
-| Chord, axial rise, curvature | yes | yes | yes |
-| β-sheet tilt (θ) | yes | yes | **no** |
-| β-sheet twist (τ) | yes* | yes* | **no** |
-
-\*Omitted when `--no-twist` (recommended for publication).
-
-### Terminology
-
-| Term | Meaning |
-|------|---------|
-| **Chord distance** | Straight-line Cα–Cα distance from one repeat anchor to the next |
-| **Axial rise** | Part of that step along the fitted superhelix long axis |
-| **Curvature** | How much the anchor path bends between successive steps |
-| **β-sheet tilt (θ)** | Angle of each inner β-strand out of the plane of the best-fit horseshoe circle |
-
-**pos4** = Cα at strand midpoint (arc reference). **pos3 / pos5** = Cα at strand ends (define β-strand direction for tilt).
-
----
-
-## Quick start
-
-### 1. Inspect secondary structure
-
-```bash
-banana-roll-inspect model.cif --chain A
-```
-
-Sheet IDs differ between models — always run `--inspect` before choosing `--sheets`.
-
-### 2. Run analysis
-
-**From CIF sheets:**
-
-```bash
-banana-roll model.cif --chain A --sheets S4 S5 --no-twist --out-prefix myprotein
-```
-
-**Manual residues:**
+**From explicit residue numbers:**
 
 ```bash
 banana-roll model.cif --chain A \
@@ -119,82 +75,68 @@ banana-roll model.cif --chain A \
   --no-twist --out-prefix myprotein
 ```
 
-**Auto-detect:**
+Use `--no-twist` for publication runs — it reports β-sheet tilt (θ) only, which is the primary metric from the paper.
+
+---
+
+## Output
+
+With `--out-prefix myprotein` the following plots are written:
+
+| File | Contents |
+|------|----------|
+| `myprotein_3d.png` | Anchor path with fitted circle and superhelix |
+| `myprotein_arc_2d.png` | Arc viewed along the circle normal |
+| `myprotein_ca_trace.png` | Anchor path coloured by curvature |
+| `myprotein_per_repeat.png` | Per-repeat φ, chord/rise, curvature, tilt |
+| `myprotein_bvectors_3d.png` | β-strand direction vectors |
+
+To export per-repeat values for your own plots, add `--export-csv`:
 
 ```bash
-banana-roll model.cif --chain A --out-prefix myprotein
+banana-roll model.cif --chain A --sheets S4 S5 --no-twist \
+  --export-csv myprotein.csv --no-plot
 ```
 
-### 3. R figures
+The CSV contains one row per repeat with columns: `repeat`, `resnum`, `pc1`, `pc2`, `curvature_deg`, `axial_rise_A`, `chord_A`, and (when available) `tilt_theta_deg`, `twist_tau_simple_deg`.
 
-```bash
-banana-roll model.cif --chain A --sheets S4 S5 \
-  --no-twist --export-csv plot_data.csv --no-plot
+---
 
-Rscript R/plot_geometry.R plot_data.csv myprotein "My protein"
-```
+## ChimeraX visualisation
 
-Produces `*_axial_rise.*` (chord + rise) and `*_tilt_curvature.*` (tilt coloured by curvature).
-
-### 4. ChimeraX (optional)
+To write a BILD file with β-strand direction vectors coloured by tilt angle:
 
 ```bash
 banana-roll-bild model.cif --chain A --sheets S4 S5 --out vectors.bild
 ```
 
----
+Then in ChimeraX:
 
-## Plots and exports
-
-With `--out-prefix PREFIX` and modes A/B (tilt enabled):
-
-| File | Contents |
-|------|----------|
-| `PREFIX_3d.png` | Anchor path, circle and superhelix |
-| `PREFIX_arc_2d.png` | Arc in circle plane |
-| `PREFIX_per_repeat.png` | φ step, chord/rise, curvature, tilt (4 panels with `--no-twist`) |
-| `PREFIX_bvectors_3d.png` | β-strand vectors |
-| `--export-csv` | Per-repeat table for R (`chord_A`, `axial_rise_A`, `curvature_deg`, `tilt_theta_deg`, …) |
-| `--dump` | TSV on stdout |
-
-With `--no-twist`, twist panels and CSV columns are omitted.
+```
+open vectors.bild
+```
 
 ---
 
 ## Command reference
 
 ```
-banana-roll MODEL.cif [--chain A] [options]
+banana-roll MODEL.cif [--chain A] [--inspect]
 
-Anchors (pick one):
-  --anchor-file PATH      three-line residue lists (anchors, pos3, pos5)
-  --sheets S4 S5          from mmCIF strand records
-  --anchors N1 N2 ...     manual pos4; use --pos3 and --pos5 for tilt
+Anchors (choose one):
+  --sheets S4 S5          extract from mmCIF beta-strand records
+  --anchor-file PATH      three-line file (pos4, pos3, pos5 lists)
+  --anchors N [N ...]     explicit pos4 residue numbers
+  --pos3    N [N ...]     pos3 residue numbers (used with --anchors)
+  --pos5    N [N ...]     pos5 residue numbers (used with --anchors)
 
-Strand analysis:
-  --no-twist              skip τ; report tilt only (publication default)
+Analysis:
+  --no-twist              skip twist (τ); report tilt (θ) only
 
 Output:
-  --out-prefix PREFIX     matplotlib plots
-  --export-csv PATH       CSV for R/plot_geometry.R
-  --dump                  TSV to stdout
+  --out-prefix PREFIX     plot filename prefix (default: solenoid)
   --no-plot               skip figures
-  --inspect               list strands and exit
-```
-
----
-
-## Repository layout
-
-```
-banana-roll/
-├── README.md
-├── tests/test_cli.py
-├── src/banana_roll/
-│   ├── analysis.py
-│   ├── inspect.py
-│   └── bild.py
-└── R/plot_geometry.R
+  --export-csv PATH       write per-repeat CSV
 ```
 
 ---
@@ -202,15 +144,7 @@ banana-roll/
 ## Citation
 
 1. Citation information will be available upon publication.
-2. **Enkhbayar P, *et al.* (2003)** Structural principles of leucine-rich repeat (LRR) proteins. *Proteins* **54**, 394–403. https://doi.org/10.1002/prot.10605
-
----
-
-## Notes
-
-- **Windows:** set `PYTHONIOENCODING=utf-8` if “Cα” does not print correctly in logs.
-
----
+2. **Enkhbayar P, *et al.* (2003)** Structural principles of leucine-rich repeat (LRR) proteins. *Proteins* **54**, 394–403. <https://doi.org/10.1002/prot.10605>
 
 ---
 
